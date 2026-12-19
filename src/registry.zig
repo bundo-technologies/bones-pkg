@@ -178,16 +178,15 @@ fn resolveDirIndex(arena: Allocator, io: Io, dir: []const u8) ![]const u8 {
 /// Returns a path to the registry index file.
 ///
 /// `url` may be:
-/// - an HTTP(S) URL to an `index.toml` file (cached under `~/.bones/registry/`),
+/// - an HTTP(S) URL to an `index.toml` file (cached under the cache dir),
 /// - a local directory containing `index.toml` (or `registry/index.toml`),
 /// - a local `index.toml` file path.
-pub fn ensure(io: Io, gpa: Allocator, arena: Allocator, home: []const u8, url: []const u8, update: bool, ui: *const cli.Ui) ![]const u8 {
+pub fn ensure(io: Io, gpa: Allocator, arena: Allocator, cache_dir: []const u8, url: []const u8, update: bool, ui: *const cli.Ui) ![]const u8 {
     if (!isHttpUrl(url)) {
         if (util.isDir(io, url)) return resolveDirIndex(arena, io, url);
         return url;
     }
 
-    const cache_dir = try util.join(arena, &.{ home, "registry" });
     const cache_path = try util.join(arena, &.{ cache_dir, "index.toml" });
     const have_cache = util.exists(io, cache_path);
     if (have_cache and !update) return cache_path;

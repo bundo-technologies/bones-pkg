@@ -62,14 +62,14 @@ done
 
 mkdir -p "$WORK/proj"
 cd "$WORK/proj"
-export BONES_HOME="$WORK/home" BONES_REGISTRY_URL="http://127.0.0.1:$PORT/registry/index.toml"
+export BONES_HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" BONES_REGISTRY_URL="http://127.0.0.1:$PORT/registry/index.toml"
 
 "$BIN" init demo >/dev/null
 "$BIN" add echoer@^1.0.0 >/dev/null
 "$BIN" install
 "$BIN" list
 "$BIN" verify
-test -f "$BONES_HOME/registry/index.toml"
+test -f "$XDG_CACHE_HOME/bones-pkg/index.toml"
 test "$("$BIN" exec -- echoer hi)" = "echoer: hi"
 test "$("$BIN" exec -- gittool hi)" = "gittool: hi"
 test "$("$BIN" search echo | grep -c echoer)" -ge 1

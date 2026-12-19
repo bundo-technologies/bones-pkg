@@ -14,6 +14,7 @@ pub const Context = struct {
     io: Io,
     gpa: Allocator,
     home: []const u8,
+    cache_dir: []const u8,
     registry_url: []const u8,
     manifest_path: []const u8,
     lock_path: []const u8,
@@ -140,7 +141,7 @@ pub fn install(ctx: *Context, update: bool) !void {
         switch (spec) {
             .registry => |constraint| {
                 if (!registry_loaded) {
-                    registry_dir = try registry_mod.ensure(io, ctx.gpa, arena, ctx.home, ctx.registry_url, update, ui);
+                    registry_dir = try registry_mod.ensure(io, ctx.gpa, arena, ctx.cache_dir, ctx.registry_url, update, ui);
                     registry_cache = try registry_mod.load(arena, io, registry_dir.?, ctx.platform, ui);
                     registry_loaded = true;
                 }

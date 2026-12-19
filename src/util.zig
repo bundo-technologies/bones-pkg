@@ -25,6 +25,22 @@ pub fn homeDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]con
     return error.HomeNotFound;
 }
 
+pub fn cacheDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
+    if (environ.get("BONES_CACHE_HOME")) |custom| {
+        if (custom.len > 0) return custom;
+    }
+    if (environ.get("XDG_CACHE_HOME")) |xdg| {
+        if (xdg.len > 0) return try std.fs.path.join(arena, &.{ xdg, "bones-pkg" });
+    }
+    if (environ.get("HOME")) |h| {
+        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".cache", "bones-pkg" });
+    }
+    if (environ.get("USERPROFILE")) |h| {
+        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".cache", "bones-pkg" });
+    }
+    return error.CacheDirNotFound;
+}
+
 pub fn registryUrl(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
     _ = arena;
     if (environ.get("BONES_REGISTRY_URL")) |u| {

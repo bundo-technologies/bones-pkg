@@ -104,6 +104,10 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
         try ui.errorMsg("cannot determine home directory (set HOME or BONES_HOME)", .{});
         return error.Reported;
     };
+    const cache_dir = util.cacheDir(arena, init.environ_map) catch {
+        try ui.errorMsg("cannot determine cache directory (set HOME, XDG_CACHE_HOME or BONES_CACHE_HOME)", .{});
+        return error.Reported;
+    };
     const reg_url = try util.registryUrl(arena, init.environ_map);
     const platform = try util.platformString(arena);
     return .{
@@ -111,6 +115,7 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
         .io = init.io,
         .gpa = init.gpa,
         .home = home,
+        .cache_dir = cache_dir,
         .registry_url = reg_url,
         .manifest_path = "bones.toml",
         .lock_path = "bones.lock",
@@ -422,7 +427,7 @@ fn cmdVerify(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !void 
 fn cmdSearch(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: []const [:0]const u8) !void {
     const ctx = try makeCtx(init, arena, ui);
     const query: []const u8 = if (args.len > 0) args[0] else "";
-    const dir = try registry_mod.ensure(ctx.io, ctx.gpa, arena, ctx.home, ctx.registry_url, true, ui);
+    const dir = try registry_mod.ensure(ctx.io, ctx.gpa, arena, ctx.cache_dir, ctx.registry_url, true, ui);
     const reg = try registry_mod.load(arena, ctx.io, dir, ctx.platform, ui);
 
     var names: std.ArrayList([]const u8) = .empty;
@@ -480,7 +485,7 @@ fn cmdInfo(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: []
     if (args.len == 0) return argError(ui, "usage: bones-pkg info <package>");
     const name = args[0];
     const ctx = try makeCtx(init, arena, ui);
-    const dir = try registry_mod.ensure(ctx.io, ctx.gpa, arena, ctx.home, ctx.registry_url, true, ui);
+    const dir = try registry_mod.ensure(ctx.io, ctx.gpa, arena, ctx.cache_dir, ctx.registry_url, true, ui);
     const reg = try registry_mod.load(arena, ctx.io, dir, ctx.platform, ui);
     const pkg = reg.find(name) orelse {
         try ui.errorMsg("package '{s}' not found in the registry", .{name});

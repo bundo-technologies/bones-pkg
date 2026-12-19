@@ -244,6 +244,7 @@ pub fn help(ui: *const Ui) !void {
     try ui.raw("    --url <url> --sha256 <h>  add a direct archive dependency\n\n", .{});
     try ui.put(.dim, "  Registry: https://bundo-technologies.github.io/registry/index.toml\n");
     try ui.put(.dim, "  Store:    ~/.bones  (override with BONES_HOME)\n");
+    try ui.put(.dim, "  Cache:    ~/.cache/bones-pkg  (override with XDG_CACHE_HOME)\n");
 }
 
 pub fn version(ui: *const Ui) !void {

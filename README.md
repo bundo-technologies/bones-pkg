@@ -10,6 +10,8 @@ and toolchains are all just packages.
   or direct `http(s)` archives with SHA-256 verification.
 - **Store**: content-addressed at `~/.bones/store/<sha256>` (override with
   `BONES_HOME`).
+- **Cache**: fetched registry index cached at `~/.cache/bones-pkg/index.toml`
+  (override with `XDG_CACHE_HOME` or `BONES_CACHE_HOME`).
 - **No system package backend** by design.
 
 ## Build and test
