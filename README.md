@@ -1,0 +1,47 @@
+# bones-pkg
+
+Minimal package manager for the Bones ecosystem — libraries, frameworks, tools
+and toolchains are all just packages.
+
+- **Zig 0.17**, single static-style binary, no external Zig dependencies.
+- **TOML** manifest (`bones.toml`) and lockfile (`bones.lock`).
+- **Sources**: default HTTP registry
+  (`https://bundo-technologies.github.io/registry/index.toml`), any `git` URL,
+  or direct `http(s)` archives with SHA-256 verification.
+- **Store**: content-addressed at `~/.bones/store/<sha256>` (override with
+  `BONES_HOME`).
+- **No system package backend** by design.
+
+## Build and test
+
+```sh
+zig build
+zig build test
+sh tests/integration.sh
+./zig-out/bin/bones-pkg --help
+```
+
+## Quick start
+
+```sh
+bones-pkg init my-project
+bones-pkg add zig@^0.17.0
+bones-pkg add bones_rhi@^0.1.0
+bones-pkg install
+bones-pkg list
+bones-pkg exec -- zig version
+eval "$(bones-pkg env)"
+```
+
+Add packages directly from git or an archive:
+
+```sh
+bones-pkg add some-lib --git https://github.com/bundo-technologies/some-lib --rev v1.2.3
+bones-pkg add blob --url https://example.com/blob.tar.xz --sha256 <hex>
+```
+
+Set `BONES_REGISTRY_URL` to an HTTP(S) URL or a local file/directory to use a
+different registry (for example a checkout of the website's `public/registry/`).
+
+See [docs/SPEC.md](docs/SPEC.md) for manifest, lockfile, registry and store
+formats.
