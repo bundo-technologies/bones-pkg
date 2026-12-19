@@ -21,14 +21,20 @@ pub const Ui = struct {
     out: *Io.Writer,
     err: *Io.Writer,
     color: bool,
+    progress: bool,
 
     pub fn init(io: Io, out: *Io.Writer, err: *Io.Writer, environ: *const std.process.Environ.Map) Ui {
         var color = (Io.File.stdout().supportsAnsiEscapeCodes(io) catch false);
+        var progress = (Io.File.stderr().isTty(io) catch false);
         if (environ.get("NO_COLOR") != null) color = false;
+        if (environ.get("BONES_NO_PROGRESS") != null) progress = false;
         if (environ.get("TERM")) |term| {
-            if (std.mem.eql(u8, term, "dumb")) color = false;
+            if (std.mem.eql(u8, term, "dumb")) {
+                color = false;
+                progress = false;
+            }
         }
-        return .{ .io = io, .out = out, .err = err, .color = color };
+        return .{ .io = io, .out = out, .err = err, .color = color, .progress = progress };
     }
 
     fn put(self: *const Ui, style: Style, text: []const u8) Io.Writer.Error!void {

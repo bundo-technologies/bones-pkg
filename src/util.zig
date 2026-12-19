@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const progress = @import("progress.zig");
 
 pub const DEFAULT_REGISTRY = "https://bundo-technologies.github.io/registry/index.toml";
 
@@ -95,26 +96,47 @@ pub fn runCapture(io: Io, gpa: Allocator, argv: []const []const u8, cwd: ?[]cons
     });
 }
 
-pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8) !void {
+pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, show_progress: bool) !void {
     var client: std.http.Client = .{ .allocator = gpa, .io = io };
     defer client.deinit();
 
     var file = try Io.Dir.cwd().createFile(io, dest_path, .{ .truncate = true });
     defer file.close(io);
 
-    var buf: [64 * 1024]u8 = undefined;
-    var fw = file.writerStreaming(io, &buf);
-    const res = try client.fetch(.{
-        .location = .{ .url = url },
-        .response_writer = &fw.interface,
+    const uri = try std.Uri.parse(url);
+    var req = try client.request(.GET, uri, .{
+        .headers = .{ .accept_encoding = .{ .override = "identity" } },
     });
-    try fw.interface.flush();
+    defer req.deinit();
+    try req.sendBodiless();
 
-    const code = @intFromEnum(res.status);
+    var redirect_buf: [8 * 1024]u8 = undefined;
+    var response = try req.receiveHead(&redirect_buf);
+    const code = @intFromEnum(response.head.status);
     if (code < 200 or code >= 300) {
         Io.Dir.cwd().deleteFile(io, dest_path) catch {};
         return error.HttpStatus;
     }
+
+    const total = response.head.content_length;
+    var transfer_buf: [64]u8 = undefined;
+    const reader = response.reader(&transfer_buf);
+    var bar = progress.Bar.init(io, show_progress, total);
+
+    var chunk: [64 * 1024]u8 = undefined;
+    while (true) {
+        const n = reader.readSliceShort(&chunk) catch |err| {
+            bar.abort();
+            return err;
+        };
+        if (n == 0) break;
+        file.writeStreamingAll(io, chunk[0..n]) catch |err| {
+            bar.abort();
+            return err;
+        };
+        bar.update(n);
+    }
+    bar.finish();
 }
 
 /// Moves the contents of `src_dir` into `dst_dir`, optionally stripping the

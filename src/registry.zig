@@ -195,7 +195,7 @@ pub fn ensure(io: Io, gpa: Allocator, arena: Allocator, cache_dir: []const u8, u
     const tmp = try util.tempPath(arena, io, cache_dir, "index");
 
     try ui.step("fetching registry {s}", .{url});
-    util.download(io, gpa, url, tmp) catch |err| {
+    util.download(io, gpa, url, tmp, false) catch |err| {
         Io.Dir.cwd().deleteFile(io, tmp) catch {};
         if (have_cache) {
             try ui.warn("registry fetch failed ({s}), using cached copy", .{@errorName(err)});
