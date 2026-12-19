@@ -146,6 +146,10 @@ version per lockfile.
   to `~/.local/share/bones-pkg/store/<sha256>`.
 - Git packages are cloned to a temporary directory, checked out at the
   requested ref, stripped of `.git`, hashed and moved into the store.
+- Package downloads and git clones are planned after resolution and executed
+  in parallel by up to `N` workers (`-j N`, `--jobs N`, or `BONES_JOBS`; default
+  4, maximum 16). `-j 1` runs the jobs sequentially in the main thread. Errors
+  from any worker are reported and abort the install before writing the lock.
 - Nothing is allocated outside the project except `bones.lock`, `.bones/`,
   the store under `BONES_DATA_HOME` / `XDG_DATA_HOME` / `~/.local/share/bones-pkg`,
   and the cache under `BONES_CACHE_HOME` / `XDG_CACHE_HOME` / `~/.cache/bones-pkg`.

@@ -8,6 +8,7 @@ const store_mod = @import("store.zig");
 const semver = @import("semver.zig");
 const util = @import("util.zig");
 const cli = @import("cli.zig");
+const progress = @import("progress.zig");
 
 pub const Context = struct {
     arena: Allocator,
@@ -21,6 +22,7 @@ pub const Context = struct {
     bones_dir: []const u8,
     ui: *const cli.Ui,
     platform: []const u8,
+    jobs: usize = 4,
     environ_path: ?[]const u8 = null,
 };
 
@@ -88,6 +90,89 @@ fn specCompatible(entry: *const lock_mod.LockedPackage, spec: manifest_mod.Spec)
     };
 }
 
+pub const max_jobs = 16;
+
+const JobKind = enum { url, git };
+
+const Job = struct {
+    kind: JobKind,
+    label: []const u8,
+    url: []const u8,
+    sha256: []const u8 = "",
+    strip: u32 = 0,
+    rev: ?[]const u8 = null,
+    expected_tree: ?[]const u8 = null,
+    pkg_index: usize,
+    git_update: bool = false,
+    version_from_commit: bool = false,
+    error_msg: ?[]const u8 = null,
+    result: ?store_mod.GitResult = null,
+};
+
+fn runJob(store: *store_mod.Store, job: *Job) !void {
+    switch (job.kind) {
+        .url => {
+            _ = try store.ensureUrl(job.url, job.sha256, job.strip, job.label, &job.error_msg);
+        },
+        .git => {
+            const res = try store.ensureGit(job.url, job.rev, job.expected_tree, job.label, &job.error_msg);
+            job.result = res;
+        },
+    }
+}
+
+const Worker = struct {
+    io: Io,
+    gpa: Allocator,
+    data_dir: []const u8,
+    cache_dir: []const u8,
+    ui: *const cli.Ui,
+    pool: *progress.Pool,
+    jobs: []Job,
+    next_job: *std.atomic.Value(usize),
+    arena_state: std.heap.ArenaAllocator,
+    thread: ?std.Thread = null,
+
+    fn run(self: *Worker) void {
+        const arena = self.arena_state.allocator();
+        var store = store_mod.Store{
+            .io = self.io,
+            .gpa = self.gpa,
+            .arena = arena,
+            .data_dir = self.data_dir,
+            .cache_dir = self.cache_dir,
+            .ui = self.ui,
+            .progress_pool = self.pool,
+            .quiet = true,
+        };
+        while (true) {
+            const idx = self.next_job.fetchAdd(1, .monotonic);
+            if (idx >= self.jobs.len) break;
+            const job = &self.jobs[idx];
+            runJob(&store, job) catch |err| {
+                if (job.error_msg == null) {
+                    job.error_msg = std.fmt.allocPrint(arena, "{s} failed: {s}", .{ job.label, @errorName(err) }) catch null;
+                }
+            };
+        }
+    }
+};
+
+fn asciiLower(arena: Allocator, s: []const u8) ![]const u8 {
+    const out = try arena.alloc(u8, s.len);
+    for (s, 0..) |c, i| out[i] = std.ascii.toLower(c);
+    return out;
+}
+
+fn applyJobResult(arena: Allocator, pkg_list: []lock_mod.LockedPackage, job: *const Job) !void {
+    if (!job.git_update) return;
+    const res = job.result orelse return;
+    const pkg = &pkg_list[job.pkg_index];
+    pkg.rev = try arena.dupe(u8, res.commit);
+    pkg.sha256 = try arena.dupe(u8, res.tree_hash);
+    if (job.version_from_commit) pkg.version = pkg.rev.?;
+}
+
 pub fn install(ctx: *Context, update: bool) !void {
     const ui = ctx.ui;
     const arena = ctx.arena;
@@ -99,7 +184,6 @@ pub fn install(ctx: *Context, update: bool) !void {
     const old_lock: ?lock_mod.Lockfile = if (!update) loadLock(ctx) else null;
 
     const Store = store_mod.Store;
-    var store = Store{ .io = io, .gpa = ctx.gpa, .arena = arena, .data_dir = ctx.data_dir, .cache_dir = ctx.cache_dir, .ui = ui };
 
     const Pending = struct { name: []const u8, spec: manifest_mod.Spec };
     var queue: std.ArrayList(Pending) = .empty;
@@ -156,17 +240,15 @@ pub fn install(ctx: *Context, update: bool) !void {
                     return error.Reported;
                 };
                 const entry = best.entry;
-                const label = try std.fmt.allocPrint(arena, "{s} {s}", .{ name, best.version });
 
                 if (entry.git) |git_url| {
-                    const res = try store.ensureGit(git_url, entry.rev, null, label);
                     const locked = lock_mod.LockedPackage{
                         .name = name,
                         .version = best.version,
                         .source = .git,
                         .url = git_url,
-                        .rev = res.commit,
-                        .sha256 = res.tree_hash,
+                        .rev = entry.rev,
+                        .sha256 = "",
                         .strip = 0,
                         .bins = entry.bins,
                         .deps = entry.deps,
@@ -181,12 +263,12 @@ pub fn install(ctx: *Context, update: bool) !void {
                         try ui.errorMsg("package '{s}' {s} has no artifact for {s}", .{ name, best.version, ctx.platform });
                         return error.Reported;
                     };
-                    _ = try store.ensureUrl(art.url, art.sha256, art.strip, label);
                     const locked = lock_mod.LockedPackage{
                         .name = name,
                         .version = best.version,
                         .source = .url,
                         .url = art.url,
+                        .rev = null,
                         .sha256 = art.sha256,
                         .strip = art.strip,
                         .bins = art.bins,
@@ -200,15 +282,13 @@ pub fn install(ctx: *Context, update: bool) !void {
                 }
             },
             .git => |g| {
-                const label = try std.fmt.allocPrint(arena, "{s} ({s})", .{ name, g.rev orelse "HEAD" });
-                const res = try store.ensureGit(g.url, g.rev, null, label);
                 const locked = lock_mod.LockedPackage{
                     .name = name,
-                    .version = g.rev orelse res.commit,
+                    .version = g.rev orelse "",
                     .source = .git,
                     .url = g.url,
-                    .rev = res.commit,
-                    .sha256 = res.tree_hash,
+                    .rev = g.rev,
+                    .sha256 = "",
                     .strip = 0,
                     .bins = &.{},
                     .deps = &.{},
@@ -216,12 +296,12 @@ pub fn install(ctx: *Context, update: bool) !void {
                 try resolved.put(arena, name, locked);
             },
             .url => |u| {
-                _ = try store.ensureUrl(u.url, u.sha256, 0, name);
                 const locked = lock_mod.LockedPackage{
                     .name = name,
                     .version = "url",
                     .source = .url,
                     .url = u.url,
+                    .rev = null,
                     .sha256 = u.sha256,
                     .strip = 0,
                     .bins = &.{},
@@ -245,6 +325,137 @@ pub fn install(ctx: *Context, update: bool) !void {
         }
     }.less);
 
+    // Plan store work for every package that is not already present.
+    var jobs: std.ArrayList(Job) = .empty;
+    for (pkg_list, 0..) |pkg, idx| {
+        if (pkg.source == .url) {
+            const sha_lower = try asciiLower(arena, pkg.sha256);
+            const store_dir = try util.join(arena, &.{ ctx.data_dir, "store", sha_lower });
+            if (util.isDir(io, store_dir)) continue;
+            const label = try std.fmt.allocPrint(arena, "{s} {s}", .{ pkg.name, pkg.version });
+            try jobs.append(arena, .{
+                .kind = .url,
+                .label = label,
+                .url = pkg.url,
+                .sha256 = pkg.sha256,
+                .strip = pkg.strip,
+                .pkg_index = idx,
+            });
+        } else {
+            const unresolved = pkg.sha256.len == 0;
+            if (!unresolved) {
+                const sha_lower = try asciiLower(arena, pkg.sha256);
+                const store_dir = try util.join(arena, &.{ ctx.data_dir, "store", sha_lower });
+                if (util.isDir(io, store_dir)) continue;
+            }
+            const display_ver = if (pkg.version.len > 0) pkg.version else (pkg.rev orelse "HEAD");
+            const label = if (unresolved and pkg.version.len == 0)
+                try std.fmt.allocPrint(arena, "{s} ({s})", .{ pkg.name, display_ver })
+            else
+                try std.fmt.allocPrint(arena, "{s} {s}", .{ pkg.name, display_ver });
+            try jobs.append(arena, .{
+                .kind = .git,
+                .label = label,
+                .url = pkg.url,
+                .rev = pkg.rev,
+                .expected_tree = if (unresolved) null else pkg.sha256,
+                .pkg_index = idx,
+                .git_update = unresolved,
+                .version_from_commit = unresolved and pkg.version.len == 0,
+            });
+        }
+    }
+
+    var parallel_ran = false;
+    if (jobs.items.len == 1 or ctx.jobs <= 1) {
+        var store = Store{
+            .io = io,
+            .gpa = ctx.gpa,
+            .arena = arena,
+            .data_dir = ctx.data_dir,
+            .cache_dir = ctx.cache_dir,
+            .ui = ui,
+        };
+        for (jobs.items) |*job| {
+            runJob(&store, job) catch |err| {
+                if (err == error.Reported) return error.Reported;
+                try ui.errorMsg("failed to install {s}: {s}", .{ job.label, @errorName(err) });
+                return error.Reported;
+            };
+            try applyJobResult(arena, pkg_list, job);
+        }
+    } else if (jobs.items.len > 1) {
+        parallel_ran = true;
+        const worker_count = @min(@min(ctx.jobs, max_jobs), jobs.items.len);
+        try ui.step("fetching {d} packages ({d} at a time)", .{ jobs.items.len, worker_count });
+        var pool = progress.Pool.init(io, ui.progress);
+        var next_job = std.atomic.Value(usize).init(0);
+        const workers = try arena.alloc(Worker, worker_count);
+        for (workers) |*w| {
+            w.* = .{
+                .io = io,
+                .gpa = ctx.gpa,
+                .data_dir = ctx.data_dir,
+                .cache_dir = ctx.cache_dir,
+                .ui = ui,
+                .pool = &pool,
+                .jobs = jobs.items,
+                .next_job = &next_job,
+                .arena_state = std.heap.ArenaAllocator.init(ctx.gpa),
+            };
+        }
+        var spawned: usize = 0;
+        var spawn_failed = false;
+        for (workers) |*w| {
+            w.thread = std.Thread.spawn(.{}, Worker.run, .{w}) catch {
+                spawn_failed = true;
+                break;
+            };
+            spawned += 1;
+        }
+        for (workers[0..spawned]) |*w| {
+            if (w.thread) |t| t.join();
+        }
+        var fallback: Worker = undefined;
+        var has_fallback = false;
+        if (spawn_failed) {
+            fallback = .{
+                .io = io,
+                .gpa = ctx.gpa,
+                .data_dir = ctx.data_dir,
+                .cache_dir = ctx.cache_dir,
+                .ui = ui,
+                .pool = &pool,
+                .jobs = jobs.items,
+                .next_job = &next_job,
+                .arena_state = std.heap.ArenaAllocator.init(ctx.gpa),
+            };
+            has_fallback = true;
+            fallback.run();
+        }
+        pool.clear();
+
+        var had_error = false;
+        for (jobs.items) |*job| {
+            if (job.error_msg) |msg| {
+                try ui.errorMsg("{s}", .{msg});
+                had_error = true;
+                continue;
+            }
+            try applyJobResult(arena, pkg_list, job);
+        }
+        for (workers[0..spawned]) |*w| w.arena_state.deinit();
+        if (has_fallback) fallback.arena_state.deinit();
+        if (had_error) return error.Reported;
+    }
+
+    if (parallel_ran) {
+        for (jobs.items) |job| {
+            const pkg = pkg_list[job.pkg_index];
+            try ui.success("installed {s} {s}", .{ pkg.name, pkg.version });
+        }
+    }
+
     const lock = lock_mod.Lockfile{ .version = 1, .packages = pkg_list };
     const lock_text = try lock_mod.render(arena, lock);
     const old_text = util.readFile(arena, io, ctx.lock_path) catch null;
@@ -255,21 +466,14 @@ pub fn install(ctx: *Context, update: bool) !void {
         lock_changed = true;
     }
 
-    // Ensure everything is present in the store and linked into .bones/packages.
+    // Link every package into .bones/packages.
     const cwd_abs = try std.process.currentPathAlloc(io, arena);
     const packages_dir = try util.join(arena, &.{ ctx.bones_dir, "packages" });
     try util.mkdirp(io, packages_dir);
 
     for (pkg_list) |pkg| {
-        const store_dir = try store.storeDirFor(pkg.sha256);
-        if (!util.isDir(io, store_dir)) {
-            const label = try std.fmt.allocPrint(arena, "{s} {s}", .{ pkg.name, pkg.version });
-            if (pkg.source == .url) {
-                _ = try store.ensureUrl(pkg.url, pkg.sha256, pkg.strip, label);
-            } else {
-                _ = try store.ensureGit(pkg.url, pkg.rev, pkg.sha256, label);
-            }
-        }
+        const sha_lower = try asciiLower(arena, pkg.sha256);
+        const store_dir = try util.join(arena, &.{ ctx.data_dir, "store", sha_lower });
         const link_path = try std.fs.path.resolve(arena, &.{ cwd_abs, packages_dir, pkg.name });
         Io.Dir.cwd().deleteFile(io, link_path) catch {};
         Io.Dir.cwd().symLink(io, store_dir, link_path, .{ .is_directory = true }) catch |err| {

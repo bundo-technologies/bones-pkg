@@ -79,12 +79,12 @@ pub fn readFile(arena: Allocator, io: Io, path: []const u8) ![]u8 {
     return Io.Dir.cwd().readFileAlloc(io, path, arena, .unlimited);
 }
 
-var temp_counter: u32 = 0;
+var temp_counter = std.atomic.Value(u32).init(0);
 
 pub fn tempPath(arena: Allocator, io: Io, home: []const u8, prefix: []const u8) ![]const u8 {
-    temp_counter +%= 1;
+    const seq = temp_counter.fetchAdd(1, .monotonic);
     const now = Io.Clock.awake.now(io).nanoseconds;
-    return std.fmt.allocPrint(arena, "{s}/{s}-{d}-{d}", .{ home, prefix, now, temp_counter });
+    return std.fmt.allocPrint(arena, "{s}/{s}-{d}-{d}", .{ home, prefix, now, seq });
 }
 
 pub fn runCapture(io: Io, gpa: Allocator, argv: []const []const u8, cwd: ?[]const u8) !std.process.RunResult {
@@ -96,7 +96,7 @@ pub fn runCapture(io: Io, gpa: Allocator, argv: []const []const u8, cwd: ?[]cons
     });
 }
 
-pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, show_progress: bool, label: []const u8) !void {
+pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, tracker: ?*const progress.Tracker) !void {
     var client: std.http.Client = .{ .allocator = gpa, .io = io };
     defer client.deinit();
 
@@ -121,22 +121,22 @@ pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, 
     const total = response.head.content_length;
     var transfer_buf: [64]u8 = undefined;
     const reader = response.reader(&transfer_buf);
-    var bar = progress.Bar.init(io, show_progress, label, total);
+    if (tracker) |tr| tr.start(total);
 
     var chunk: [64 * 1024]u8 = undefined;
     while (true) {
         const n = reader.readSliceShort(&chunk) catch |err| {
-            bar.abort();
+            if (tracker) |tr| tr.abort();
             return err;
         };
         if (n == 0) break;
         file.writeStreamingAll(io, chunk[0..n]) catch |err| {
-            bar.abort();
+            if (tracker) |tr| tr.abort();
             return err;
         };
-        bar.update(n);
+        if (tracker) |tr| tr.update(n);
     }
-    bar.finish();
+    if (tracker) |tr| tr.finish();
 }
 
 /// Moves the contents of `src_dir` into `dst_dir`, optionally stripping the

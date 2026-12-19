@@ -110,6 +110,11 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
     };
     const reg_url = try util.registryUrl(arena, init.environ_map);
     const platform = try util.platformString(arena);
+    var jobs: usize = 4;
+    if (init.environ_map.get("BONES_JOBS")) |raw| {
+        const n = std.fmt.parseInt(usize, raw, 10) catch 0;
+        if (n > 0) jobs = @min(n, resolver.max_jobs);
+    }
     return .{
         .arena = arena,
         .io = init.io,
@@ -122,6 +127,7 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
         .bones_dir = ".bones",
         .ui = ui,
         .platform = platform,
+        .jobs = jobs,
     };
 }
 
@@ -308,13 +314,41 @@ fn cmdRemove(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: 
 }
 
 fn cmdInstall(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, update: bool, args: []const [:0]const u8) !void {
-    for (args) |a| {
+    var ctx = try makeCtx(init, arena, ui);
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
         if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
-            try ui.raw("Usage: bones-pkg {s}\n", .{if (update) "update" else "install"});
+            try ui.raw("Usage: bones-pkg {s} [-j N]\n\n", .{if (update) "update" else "install"});
+            try ui.raw("  -j, --jobs <n>  run up to n downloads/clones in parallel (default 4)\n", .{});
             return;
         }
+        var raw_jobs: ?[]const u8 = null;
+        if (std.mem.eql(u8, a, "-j") or std.mem.eql(u8, a, "--jobs")) {
+            i += 1;
+            if (i >= args.len) return argError(ui, "--jobs requires a number");
+            raw_jobs = args[i];
+        } else if (std.mem.startsWith(u8, a, "--jobs=")) {
+            raw_jobs = a["--jobs=".len..];
+        } else if (std.mem.startsWith(u8, a, "-")) {
+            try ui.errorMsg("unknown option '{s}'", .{a});
+            return error.Reported;
+        } else {
+            try ui.errorMsg("unexpected argument '{s}'", .{a});
+            return error.Reported;
+        }
+        if (raw_jobs) |raw| {
+            const n = std.fmt.parseInt(usize, raw, 10) catch {
+                try ui.errorMsg("invalid job count '{s}'", .{raw});
+                return error.Reported;
+            };
+            if (n == 0) {
+                try ui.errorMsg("job count must be at least 1", .{});
+                return error.Reported;
+            }
+            ctx.jobs = @min(n, resolver.max_jobs);
+        }
     }
-    var ctx = try makeCtx(init, arena, ui);
     try ui.brand();
     try ui.raw("\n", .{});
     try resolver.install(&ctx, update);

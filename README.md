@@ -12,6 +12,8 @@ and toolchains are all just packages.
   (override with `XDG_DATA_HOME` or `BONES_DATA_HOME`).
 - **Cache**: fetched registry index cached at `~/.cache/bones-pkg/index.toml`
   (override with `XDG_CACHE_HOME` or `BONES_CACHE_HOME`).
+- **Parallel installs**: downloads and git clones run in parallel with up to 4
+  workers by default (`-j N`, `--jobs N`, or `BONES_JOBS`).
 - **No system package backend** by design.
 
 ## Build and test
