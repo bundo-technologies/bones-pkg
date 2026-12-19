@@ -10,16 +10,18 @@ const render_interval_ns: i96 = 100_000_000;
 pub const Bar = struct {
     io: Io,
     enabled: bool,
+    label: []const u8,
     total: ?u64,
     done: u64 = 0,
     started_ns: i96,
     last_render_ns: i96 = 0,
     last_len: usize = 0,
 
-    pub fn init(io: Io, enabled: bool, total: ?u64) Bar {
+    pub fn init(io: Io, enabled: bool, label: []const u8, total: ?u64) Bar {
         return .{
             .io = io,
             .enabled = enabled,
+            .label = label,
             .total = total,
             .started_ns = Io.Clock.awake.now(io).nanoseconds,
         };
@@ -55,7 +57,7 @@ pub const Bar = struct {
     fn render(self: *Bar, now: i96) void {
         var buf: [256]u8 = undefined;
         const elapsed_ns: i96 = @max(@as(i96, 1), now - self.started_ns);
-        const line = formatLine(&buf, self.done, self.total, elapsed_ns);
+        const line = formatLine(&buf, self.label, self.done, self.total, elapsed_ns);
         Io.File.stderr().writeStreamingAll(self.io, "\r") catch {};
         Io.File.stderr().writeStreamingAll(self.io, line) catch {};
         if (self.last_len > line.len) {
@@ -69,7 +71,7 @@ pub const Bar = struct {
 };
 
 /// Formats a single progress line without the leading carriage return.
-pub fn formatLine(buf: []u8, done: u64, total: ?u64, elapsed_ns: i96) []const u8 {
+pub fn formatLine(buf: []u8, label: []const u8, done: u64, total: ?u64, elapsed_ns: i96) []const u8 {
     const elapsed_s = @as(f64, @floatFromInt(elapsed_ns)) / 1_000_000_000.0;
     const speed = @as(f64, @floatFromInt(done)) / @max(elapsed_s, 0.001);
     var done_buf: [24]u8 = undefined;
@@ -89,23 +91,12 @@ pub fn formatLine(buf: []u8, done: u64, total: ?u64, elapsed_ns: i96) []const u8
             }
             var total_buf: [24]u8 = undefined;
             const total_s = fmtSize(&total_buf, t);
-            if (done >= t) {
-                return std.fmt.bufPrint(buf, "{d:>3}% [{s}] {s}/{s} {s}/s", .{
-                    pct, &bar, done_s, total_s, speed_s,
-                }) catch buf[0..0];
-            }
-            const eta_s: u64 = if (speed <= 0.0)
-                0
-            else
-                @intFromFloat(@ceil(@as(f64, @floatFromInt(t - done)) / speed));
-            var eta_buf: [16]u8 = undefined;
-            const eta = fmtEta(&eta_buf, eta_s);
-            return std.fmt.bufPrint(buf, "{d:>3}% [{s}] {s}/{s} {s}/s eta {s}", .{
-                pct, &bar, done_s, total_s, speed_s, eta,
+            return std.fmt.bufPrint(buf, "{s}: {d}% [{s}] {s} / {s} ({s}/s)", .{
+                label, pct, &bar, done_s, total_s, speed_s,
             }) catch buf[0..0];
         }
     }
-    return std.fmt.bufPrint(buf, "{s:>10}  {s}/s", .{ done_s, speed_s }) catch buf[0..0];
+    return std.fmt.bufPrint(buf, "{s}: {s} ({s}/s)", .{ label, done_s, speed_s }) catch buf[0..0];
 }
 
 fn fmtSize(buf: []u8, bytes: u64) []const u8 {
@@ -119,28 +110,16 @@ fn fmtSize(buf: []u8, bytes: u64) []const u8 {
     return std.fmt.bufPrint(buf, "{d}.{d}{c}", .{ whole, tenth, units[idx] }) catch "";
 }
 
-fn fmtEta(buf: []u8, secs: u64) []const u8 {
-    if (secs >= 3600) {
-        return std.fmt.bufPrint(buf, "{d}h{d:0>2}m", .{ secs / 3600, (secs % 3600) / 60 }) catch "";
-    }
-    if (secs >= 60) {
-        return std.fmt.bufPrint(buf, "{d}m{d:0>2}s", .{ secs / 60, secs % 60 }) catch "";
-    }
-    return std.fmt.bufPrint(buf, "{d}s", .{secs}) catch "";
-}
-
 test "wget-style progress line" {
     var buf: [256]u8 = undefined;
-    const line = formatLine(&buf, 50, 100, 1_000_000_000);
-    try std.testing.expect(std.mem.startsWith(u8, line, " 50% ["));
-    try std.testing.expect(std.mem.indexOf(u8, line, "eta 1s") != null);
+    const line = formatLine(&buf, "zig 0.17.1", 50, 100, 1_000_000_000);
+    try std.testing.expect(std.mem.startsWith(u8, line, "zig 0.17.1: 50% ["));
+    try std.testing.expect(std.mem.indexOf(u8, line, " / 100B (50B/s)") != null);
     try std.testing.expect(std.mem.indexOf(u8, line, "==>") != null);
 
-    const done_line = formatLine(&buf, 100, 100, 1_000_000_000);
-    try std.testing.expect(std.mem.startsWith(u8, done_line, "100% ["));
-    try std.testing.expect(std.mem.indexOf(u8, done_line, "eta") == null);
+    const done_line = formatLine(&buf, "zig 0.17.1", 100, 100, 1_000_000_000);
+    try std.testing.expect(std.mem.startsWith(u8, done_line, "zig 0.17.1: 100% ["));
 
-    const unknown = formatLine(&buf, 2048, null, 1_000_000_000);
-    try std.testing.expect(std.mem.indexOf(u8, unknown, "2.0K") != null);
-    try std.testing.expect(std.mem.endsWith(u8, unknown, "/s"));
+    const unknown = formatLine(&buf, "pkg", 2048, null, 1_000_000_000);
+    try std.testing.expect(std.mem.indexOf(u8, unknown, "pkg: 2.0K (2.0K/s)") != null);
 }

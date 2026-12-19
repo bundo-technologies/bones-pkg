@@ -48,7 +48,7 @@ pub const Store = struct {
         const dl = try util.tempPath(self.arena, io, tmp_root, "download");
 
         try ui.step("fetch   {s}", .{label});
-        util.download(io, self.gpa, url, dl, ui.progress) catch |err| {
+        util.download(io, self.gpa, url, dl, ui.progress, label) catch |err| {
             util.removeTree(io, dl);
             switch (err) {
                 error.HttpStatus => try ui.errorMsg("download failed for {s} (non-2xx HTTP status)", .{label}),

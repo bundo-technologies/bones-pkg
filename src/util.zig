@@ -96,7 +96,7 @@ pub fn runCapture(io: Io, gpa: Allocator, argv: []const []const u8, cwd: ?[]cons
     });
 }
 
-pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, show_progress: bool) !void {
+pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, show_progress: bool, label: []const u8) !void {
     var client: std.http.Client = .{ .allocator = gpa, .io = io };
     defer client.deinit();
 
@@ -121,7 +121,7 @@ pub fn download(io: Io, gpa: Allocator, url: []const u8, dest_path: []const u8, 
     const total = response.head.content_length;
     var transfer_buf: [64]u8 = undefined;
     const reader = response.reader(&transfer_buf);
-    var bar = progress.Bar.init(io, show_progress, total);
+    var bar = progress.Bar.init(io, show_progress, label, total);
 
     var chunk: [64 * 1024]u8 = undefined;
     while (true) {
