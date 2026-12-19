@@ -12,17 +12,20 @@ pub fn platformString(arena: Allocator) ![]const u8 {
     });
 }
 
-pub fn homeDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
-    if (environ.get("BONES_HOME")) |custom| {
+pub fn dataDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {
+    if (environ.get("BONES_DATA_HOME")) |custom| {
         if (custom.len > 0) return custom;
     }
+    if (environ.get("XDG_DATA_HOME")) |xdg| {
+        if (xdg.len > 0) return try std.fs.path.join(arena, &.{ xdg, "bones-pkg" });
+    }
     if (environ.get("HOME")) |h| {
-        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".bones" });
+        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".local", "share", "bones-pkg" });
     }
     if (environ.get("USERPROFILE")) |h| {
-        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".bones" });
+        if (h.len > 0) return try std.fs.path.join(arena, &.{ h, ".local", "share", "bones-pkg" });
     }
-    return error.HomeNotFound;
+    return error.DataDirNotFound;
 }
 
 pub fn cacheDir(arena: Allocator, environ: *const std.process.Environ.Map) ![]const u8 {

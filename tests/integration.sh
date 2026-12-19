@@ -62,7 +62,7 @@ done
 
 mkdir -p "$WORK/proj"
 cd "$WORK/proj"
-export BONES_HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" BONES_REGISTRY_URL="http://127.0.0.1:$PORT/registry/index.toml"
+export BONES_DATA_HOME="$WORK/data" XDG_CACHE_HOME="$WORK/cache" BONES_REGISTRY_URL="http://127.0.0.1:$PORT/registry/index.toml"
 
 "$BIN" init demo >/dev/null
 "$BIN" add echoer@^1.0.0 >/dev/null
@@ -70,6 +70,7 @@ export BONES_HOME="$WORK/home" XDG_CACHE_HOME="$WORK/cache" BONES_REGISTRY_URL="
 "$BIN" list
 "$BIN" verify
 test -f "$XDG_CACHE_HOME/bones-pkg/index.toml"
+test -d "$BONES_DATA_HOME/store"
 test "$("$BIN" exec -- echoer hi)" = "echoer: hi"
 test "$("$BIN" exec -- gittool hi)" = "gittool: hi"
 test "$("$BIN" search echo | grep -c echoer)" -ge 1

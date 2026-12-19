@@ -15,15 +15,22 @@ pub const Store = struct {
     io: Io,
     gpa: Allocator,
     arena: Allocator,
-    home: []const u8,
+    data_dir: []const u8,
+    cache_dir: []const u8,
     ui: *const cli.Ui,
 
     pub fn storeRoot(self: *const Store) ![]const u8 {
-        return util.join(self.arena, &.{ self.home, "store" });
+        return util.join(self.arena, &.{ self.data_dir, "store" });
     }
 
     pub fn storeDirFor(self: *const Store, sha: []const u8) ![]const u8 {
-        return util.join(self.arena, &.{ self.home, "store", sha });
+        return util.join(self.arena, &.{ self.data_dir, "store", sha });
+    }
+
+    fn tmpRoot(self: *const Store) ![]const u8 {
+        const root = try util.join(self.arena, &.{ self.cache_dir, "tmp" });
+        try util.mkdirp(self.io, root);
+        return root;
     }
 
     pub fn ensureUrl(self: *Store, url: []const u8, expected_sha: []const u8, strip: u32, label: []const u8) ![]const u8 {
@@ -37,7 +44,8 @@ pub const Store = struct {
         }
 
         try util.mkdirp(io, try self.storeRoot());
-        const dl = try util.tempPath(self.arena, io, self.home, "download");
+        const tmp_root = try self.tmpRoot();
+        const dl = try util.tempPath(self.arena, io, tmp_root, "download");
 
         try ui.step("fetch   {s}", .{label});
         util.download(io, self.gpa, url, dl) catch |err| {
@@ -60,7 +68,7 @@ pub const Store = struct {
             return error.Reported;
         }
 
-        const tmp_final = try util.tempPath(self.arena, io, self.home, "extract");
+        const tmp_final = try util.tempPath(self.arena, io, tmp_root, "extract");
         try util.mkdirp(io, tmp_final);
         errdefer util.removeTree(io, tmp_final);
 
@@ -93,9 +101,10 @@ pub const Store = struct {
     pub fn ensureGit(self: *Store, url: []const u8, rev: ?[]const u8, expected_tree: ?[]const u8, label: []const u8) !GitResult {
         const io = self.io;
         const ui = self.ui;
-        try util.mkdirp(io, self.home);
+        try util.mkdirp(io, try self.storeRoot());
 
-        const tmp = try util.tempPath(self.arena, io, self.home, "git");
+        const tmp_root = try self.tmpRoot();
+        const tmp = try util.tempPath(self.arena, io, tmp_root, "git");
         try ui.step("clone   {s}", .{label});
         const clone = util.runCapture(io, self.gpa, &.{ "git", "clone", "--quiet", url, tmp }, null) catch |err| {
             try ui.errorMsg("could not run git: {s}", .{@errorName(err)});

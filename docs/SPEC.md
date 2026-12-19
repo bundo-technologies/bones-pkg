@@ -13,12 +13,14 @@ Libraries, frameworks, tools and toolchains are all just packages.
 | `bones.toml` | project manifest, edited by hand or with `bones-pkg add/remove` |
 | `bones.lock` | resolved, reproducible dependency graph |
 | `.bones/packages/<name>` | symlink to the installed package in the store |
-| `~/.bones/store/<sha256>/` | extracted package contents, keyed by hash |
+| `~/.local/share/bones-pkg/store/<sha256>/` | extracted package contents, keyed by hash |
 | `~/.cache/bones-pkg/index.toml` | cached copy of the remote registry index |
 
-`BONES_HOME` overrides `~/.bones`. The registry cache lives under
-`$XDG_CACHE_HOME/bones-pkg` (default `~/.cache/bones-pkg`); override it with
-`BONES_CACHE_HOME`. `BONES_REGISTRY_URL` overrides the default registry
+The package store lives under `$XDG_DATA_HOME/bones-pkg/store` (default
+`~/.local/share/bones-pkg/store`); override the data dir with `BONES_DATA_HOME`.
+The registry cache lives under `$XDG_CACHE_HOME/bones-pkg` (default
+`~/.cache/bones-pkg`); override it with `BONES_CACHE_HOME`. `BONES_REGISTRY_URL`
+overrides the default registry
 (`https://bundo-technologies.github.io/registry/index.toml`) and may be an
 HTTP(S) URL or a local file/directory.
 
@@ -141,12 +143,12 @@ version per lockfile.
 - Downloaded files are verified against the expected SHA-256 before
   extraction. A mismatch aborts without touching the store.
 - Packages are extracted into a temporary directory and atomically renamed
-  to `~/.bones/store/<sha256>`.
+  to `~/.local/share/bones-pkg/store/<sha256>`.
 - Git packages are cloned to a temporary directory, checked out at the
   requested ref, stripped of `.git`, hashed and moved into the store.
 - Nothing is allocated outside the project except `bones.lock`, `.bones/`,
-  the store under `BONES_HOME`, and the registry cache under
-  `BONES_CACHE_HOME` / `XDG_CACHE_HOME` / `~/.cache/bones-pkg`.
+  the store under `BONES_DATA_HOME` / `XDG_DATA_HOME` / `~/.local/share/bones-pkg`,
+  and the cache under `BONES_CACHE_HOME` / `XDG_CACHE_HOME` / `~/.cache/bones-pkg`.
 - The registry index is fetched over HTTP into a temporary file, validated as
   TOML, and atomically renamed over the cached copy.
 

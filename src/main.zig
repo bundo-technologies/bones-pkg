@@ -100,8 +100,8 @@ fn pad(ui: *const cli.Ui, text: []const u8, width: usize) !void {
 }
 
 fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
-    const home = util.homeDir(arena, init.environ_map) catch {
-        try ui.errorMsg("cannot determine home directory (set HOME or BONES_HOME)", .{});
+    const data_dir = util.dataDir(arena, init.environ_map) catch {
+        try ui.errorMsg("cannot determine data directory (set HOME, XDG_DATA_HOME or BONES_DATA_HOME)", .{});
         return error.Reported;
     };
     const cache_dir = util.cacheDir(arena, init.environ_map) catch {
@@ -114,7 +114,7 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
         .arena = arena,
         .io = init.io,
         .gpa = init.gpa,
-        .home = home,
+        .data_dir = data_dir,
         .cache_dir = cache_dir,
         .registry_url = reg_url,
         .manifest_path = "bones.toml",
@@ -374,7 +374,7 @@ fn cmdList(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !void {
         pkgs.len,
         if (pkgs.len == 1) "" else "s",
         m.deps.len,
-        ctx.home,
+        ctx.data_dir,
     });
 }
 
@@ -389,7 +389,7 @@ fn cmdVerify(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !void 
 
     try ui.brand();
     try ui.raw("\n", .{});
-    const store = @import("store.zig").Store{ .io = ctx.io, .gpa = ctx.gpa, .arena = arena, .home = ctx.home, .ui = ui };
+    const store = @import("store.zig").Store{ .io = ctx.io, .gpa = ctx.gpa, .arena = arena, .data_dir = ctx.data_dir, .cache_dir = ctx.cache_dir, .ui = ui };
     var failures: usize = 0;
 
     for (lock.packages) |pkg| {

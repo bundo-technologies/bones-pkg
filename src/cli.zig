@@ -243,7 +243,7 @@ pub fn help(ui: *const Ui) !void {
     try ui.raw("    --git <url> --rev <ref>   add a git dependency\n", .{});
     try ui.raw("    --url <url> --sha256 <h>  add a direct archive dependency\n\n", .{});
     try ui.put(.dim, "  Registry: https://bundo-technologies.github.io/registry/index.toml\n");
-    try ui.put(.dim, "  Store:    ~/.bones  (override with BONES_HOME)\n");
+    try ui.put(.dim, "  Store:    ~/.local/share/bones-pkg/store  (override with XDG_DATA_HOME)\n");
     try ui.put(.dim, "  Cache:    ~/.cache/bones-pkg  (override with XDG_CACHE_HOME)\n");
 }
 

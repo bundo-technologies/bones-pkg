@@ -8,8 +8,8 @@ and toolchains are all just packages.
 - **Sources**: default HTTP registry
   (`https://bundo-technologies.github.io/registry/index.toml`), any `git` URL,
   or direct `http(s)` archives with SHA-256 verification.
-- **Store**: content-addressed at `~/.bones/store/<sha256>` (override with
-  `BONES_HOME`).
+- **Store**: content-addressed at `~/.local/share/bones-pkg/store/<sha256>`
+  (override with `XDG_DATA_HOME` or `BONES_DATA_HOME`).
 - **Cache**: fetched registry index cached at `~/.cache/bones-pkg/index.toml`
   (override with `XDG_CACHE_HOME` or `BONES_CACHE_HOME`).
 - **No system package backend** by design.

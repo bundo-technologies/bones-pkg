@@ -13,7 +13,7 @@ pub const Context = struct {
     arena: Allocator,
     io: Io,
     gpa: Allocator,
-    home: []const u8,
+    data_dir: []const u8,
     cache_dir: []const u8,
     registry_url: []const u8,
     manifest_path: []const u8,
@@ -99,7 +99,7 @@ pub fn install(ctx: *Context, update: bool) !void {
     const old_lock: ?lock_mod.Lockfile = if (!update) loadLock(ctx) else null;
 
     const Store = store_mod.Store;
-    var store = Store{ .io = io, .gpa = ctx.gpa, .arena = arena, .home = ctx.home, .ui = ui };
+    var store = Store{ .io = io, .gpa = ctx.gpa, .arena = arena, .data_dir = ctx.data_dir, .cache_dir = ctx.cache_dir, .ui = ui };
 
     const Pending = struct { name: []const u8, spec: manifest_mod.Spec };
     var queue: std.ArrayList(Pending) = .empty;
