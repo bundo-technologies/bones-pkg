@@ -14,6 +14,9 @@ and toolchains are all just packages.
   (override with `XDG_CACHE_HOME` or `BONES_CACHE_HOME`).
 - **Parallel installs**: downloads and git clones run in parallel with up to 5
   workers by default (`-j N`, `--jobs N`, or `BONES_JOBS`).
+- **One-shot installs**: `install <pkg>...` records the packages in `bones.toml`
+  and installs them (`--no-save` keeps the manifest untouched); `update <pkg>`
+  refreshes just those packages.
 - **No system package backend** by design.
 
 ## Build and test
@@ -29,9 +32,10 @@ sh tests/integration.sh
 
 ```sh
 bones-pkg init my-project
-bones-pkg add zig@^0.17.0
-bones-pkg add bones_rhi@^0.1.0
-bones-pkg install
+bones-pkg install zig@^0.17.0 bones_rhi@^0.1.0
+# or add first, then install everything:
+# bones-pkg add zig@^0.17.0
+# bones-pkg install
 bones-pkg list
 bones-pkg exec -- zig version
 eval "$(bones-pkg env)"
@@ -40,8 +44,8 @@ eval "$(bones-pkg env)"
 Add packages directly from git or an archive:
 
 ```sh
-bones-pkg add some-lib --git https://github.com/bundo-technologies/some-lib --rev v1.2.3
-bones-pkg add blob --url https://example.com/blob.tar.xz --sha256 <hex>
+bones-pkg install some-lib --git https://github.com/bundo-technologies/some-lib --rev v1.2.3
+bones-pkg install blob --url https://example.com/blob.tar.xz --sha256 <hex>
 ```
 
 Set `BONES_REGISTRY_URL` to an HTTP(S) URL or a local file/directory to use a

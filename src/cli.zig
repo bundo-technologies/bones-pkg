@@ -202,8 +202,8 @@ pub fn help(ui: *const Ui) !void {
             .{ "init [name]", "create a bones.toml manifest" },
             .{ "add <pkg>[@ver]", "add a dependency to the manifest" },
             .{ "remove <pkg>", "remove a dependency from the manifest" },
-            .{ "install", "resolve, download and link dependencies" },
-            .{ "update", "ignore bones.lock and resolve fresh versions" },
+            .{ "install [pkg...]", "resolve, download and link dependencies" },
+            .{ "update [pkg...]", "re-resolve everything or just the named packages" },
             .{ "list", "show the project's dependency tree" },
             .{ "verify", "check that installed packages are intact" },
         } },
@@ -249,7 +249,10 @@ pub fn help(ui: *const Ui) !void {
     try ui.raw("    --git <url> --rev <ref>   add a git dependency\n", .{});
     try ui.raw("    --url <url> --sha256 <h>  add a direct archive dependency\n\n", .{});
     try ui.put(.bold, "  INSTALL OPTIONS\n");
-    try ui.raw("    -j, --jobs <n>            parallel downloads/clones (default 5; BONES_JOBS)\n\n", .{});
+    try ui.raw("    -j, --jobs <n>            parallel downloads/clones (default 5; BONES_JOBS)\n", .{});
+    try ui.raw("    --no-save                 install without writing bones.toml\n", .{});
+    try ui.raw("    install <pkg>...          add packages and install them in one go\n", .{});
+    try ui.raw("    update <pkg>...           refresh only the named packages\n\n", .{});
     try ui.put(.dim, "  Registry: https://bundo-technologies.github.io/registry/index.toml\n");
     try ui.put(.dim, "  Store:    ~/.local/share/bones-pkg/store  (override with XDG_DATA_HOME)\n");
     try ui.put(.dim, "  Cache:    ~/.cache/bones-pkg  (override with XDG_CACHE_HOME)\n");

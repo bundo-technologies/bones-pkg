@@ -164,6 +164,74 @@ fn cmdInit(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: []
     try ui.note("add a package with `bones-pkg add <pkg>`, then `bones-pkg install`", .{});
 }
 
+fn makeDependency(
+    ui: *const cli.Ui,
+    name_arg: ?[]const u8,
+    git_url: ?[]const u8,
+    rev: ?[]const u8,
+    url: ?[]const u8,
+    sha256: ?[]const u8,
+) !manifest_mod.Dependency {
+    var name: []const u8 = name_arg orelse "";
+    var spec: manifest_mod.Spec = undefined;
+
+    if (git_url) |g| {
+        spec = .{ .git = .{ .url = g, .rev = rev } };
+        if (name_arg == null) {
+            // Derive a name from the URL.
+            const base = std.mem.trimEnd(u8, g, "/");
+            if (std.mem.lastIndexOfScalar(u8, base, '/')) |idx| {
+                name = base[idx + 1 ..];
+            } else name = base;
+        }
+    } else if (url != null) {
+        if (sha256 == null) {
+            try ui.errorMsg("--url requires --sha256 <hash>", .{});
+            return error.Reported;
+        }
+        spec = .{ .url = .{ .url = url.?, .sha256 = sha256.? } };
+        if (name_arg == null) {
+            try ui.errorMsg("--url requires an explicit dependency name", .{});
+            return error.Reported;
+        }
+    } else {
+        if (sha256 != null or rev != null) {
+            try ui.errorMsg("--rev/--sha256 require --git or --url", .{});
+            return error.Reported;
+        }
+        if (name_arg == null) return argError(ui, "missing package name");
+        var constraint: []const u8 = "*";
+        if (std.mem.indexOfScalar(u8, name, '@')) |idx| {
+            constraint = name[idx + 1 ..];
+            name = name[0..idx];
+            if (constraint.len == 0) {
+                try ui.errorMsg("empty version after '@'", .{});
+                return error.Reported;
+            }
+        }
+        spec = .{ .registry = constraint };
+    }
+
+    return .{ .name = name, .spec = spec };
+}
+
+/// Insert or replace a dependency in the manifest. Returns true when replaced.
+fn mergeDependency(arena: Allocator, m: *manifest_mod.Manifest, dep: manifest_mod.Dependency) !bool {
+    var replaced = false;
+    var out_deps: std.ArrayList(manifest_mod.Dependency) = .empty;
+    for (m.deps) |d| {
+        if (std.mem.eql(u8, d.name, dep.name)) {
+            try out_deps.append(arena, dep);
+            replaced = true;
+        } else {
+            try out_deps.append(arena, d);
+        }
+    }
+    if (!replaced) try out_deps.append(arena, dep);
+    m.deps = try out_deps.toOwnedSlice(arena);
+    return replaced;
+}
+
 fn cmdAdd(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: []const [:0]const u8) !void {
     var name_arg: ?[]const u8 = null;
     var git_url: ?[]const u8 = null;
@@ -199,78 +267,22 @@ fn cmdAdd(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: []c
         }
     }
 
+    const dep = try makeDependency(ui, name_arg, git_url, rev, url, sha256);
     const ctx = try makeCtx(init, arena, ui);
     var m = try resolver.loadManifest(&ctx);
-    const mp = ctx.manifest_path;
 
-    var deps: std.ArrayList(manifest_mod.Dependency) = .empty;
-    for (m.deps) |d| try deps.append(arena, d);
-
-    var name: []const u8 = name_arg orelse {
-        return argError(ui, "missing package name");
-    };
-    var spec: manifest_mod.Spec = undefined;
-
-    if (git_url) |g| {
-        spec = .{ .git = .{ .url = g, .rev = rev } };
-        if (name_arg == null) {
-            // Derive a name from the URL.
-            const base = std.mem.trimEnd(u8, g, "/");
-            if (std.mem.lastIndexOfScalar(u8, base, '/')) |idx| {
-                name = base[idx + 1 ..];
-            } else name = base;
-        }
-    } else if (url != null) {
-        if (sha256 == null) {
-            try ui.errorMsg("--url requires --sha256 <hash>", .{});
-            return error.Reported;
-        }
-        spec = .{ .url = .{ .url = url.?, .sha256 = sha256.? } };
-        if (name_arg == null) {
-            try ui.errorMsg("--url requires an explicit dependency name", .{});
-            return error.Reported;
-        }
-    } else {
-        if (sha256 != null or rev != null) {
-            try ui.errorMsg("--rev/--sha256 require --git or --url", .{});
-            return error.Reported;
-        }
-        var constraint: []const u8 = "*";
-        if (std.mem.indexOfScalar(u8, name, '@')) |idx| {
-            constraint = name[idx + 1 ..];
-            name = name[0..idx];
-            if (constraint.len == 0) {
-                try ui.errorMsg("empty version after '@'", .{});
-                return error.Reported;
-            }
-        }
-        spec = .{ .registry = constraint };
-    }
-
-    var replaced = false;
-    var out_deps: std.ArrayList(manifest_mod.Dependency) = .empty;
-    for (deps.items) |d| {
-        if (std.mem.eql(u8, d.name, name)) {
-            try out_deps.append(arena, .{ .name = name, .spec = spec });
-            replaced = true;
-        } else {
-            try out_deps.append(arena, d);
-        }
-    }
-    if (!replaced) try out_deps.append(arena, .{ .name = name, .spec = spec });
-    m.deps = try out_deps.toOwnedSlice(arena);
-
+    const replaced = try mergeDependency(arena, &m, dep);
     const rendered = try manifest_mod.render(arena, m);
-    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = mp, .data = rendered });
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = ctx.manifest_path, .data = rendered });
 
     try ui.brand();
     try ui.raw("\n", .{});
     if (replaced) {
-        try ui.success("updated {s} in bones.toml", .{name});
+        try ui.success("updated {s} in bones.toml", .{dep.name});
     } else {
-        try ui.success("added {s} to bones.toml", .{name});
+        try ui.success("added {s} to bones.toml", .{dep.name});
     }
-    const desc = try spec.describe(arena);
+    const desc = try dep.spec.describe(arena);
     try ui.note("spec: {s}", .{desc});
     try ui.note("run `bones-pkg install` to fetch it", .{});
 }
@@ -313,45 +325,119 @@ fn cmdRemove(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, args: 
     try ui.note("run `bones-pkg install` to refresh bones.lock", .{});
 }
 
+fn setJobs(ctx: *resolver.Context, ui: *const cli.Ui, raw: []const u8) !void {
+    const n = std.fmt.parseInt(usize, raw, 10) catch {
+        try ui.errorMsg("invalid job count '{s}'", .{raw});
+        return error.Reported;
+    };
+    if (n == 0) {
+        try ui.errorMsg("job count must be at least 1", .{});
+        return error.Reported;
+    }
+    ctx.jobs = @min(n, resolver.max_jobs);
+}
+
 fn cmdInstall(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, update: bool, args: []const [:0]const u8) !void {
     var ctx = try makeCtx(init, arena, ui);
+    var no_save = false;
+    var git_url: ?[]const u8 = null;
+    var rev: ?[]const u8 = null;
+    var url: ?[]const u8 = null;
+    var sha256: ?[]const u8 = null;
+    var names: std.ArrayList([]const u8) = .empty;
+
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const a = args[i];
         if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
-            try ui.raw("Usage: bones-pkg {s} [-j N]\n\n", .{if (update) "update" else "install"});
+            if (update) {
+                try ui.raw("Usage: bones-pkg update [-j N] [package...]\n\n", .{});
+                try ui.raw("  With no packages, re-resolves everything. With names, refreshes just those.\n\n", .{});
+            } else {
+                try ui.raw("Usage: bones-pkg install [-j N] [--no-save] [package...]\n\n", .{});
+                try ui.raw("  Packages are added to bones.toml unless --no-save is given.\n", .{});
+                try ui.raw("  --git <url> [--rev <ref>] or --url <url> --sha256 <hash> apply to one package.\n\n", .{});
+            }
             try ui.raw("  -j, --jobs <n>  run up to n downloads/clones in parallel (default 5)\n", .{});
             return;
         }
-        var raw_jobs: ?[]const u8 = null;
         if (std.mem.eql(u8, a, "-j") or std.mem.eql(u8, a, "--jobs")) {
             i += 1;
             if (i >= args.len) return argError(ui, "--jobs requires a number");
-            raw_jobs = args[i];
+            try setJobs(&ctx, ui, args[i]);
         } else if (std.mem.startsWith(u8, a, "--jobs=")) {
-            raw_jobs = a["--jobs=".len..];
+            try setJobs(&ctx, ui, a["--jobs=".len..]);
+        } else if (std.mem.eql(u8, a, "--no-save")) {
+            no_save = true;
+        } else if (std.mem.eql(u8, a, "--git")) {
+            i += 1;
+            if (i >= args.len) return argError(ui, "--git requires a URL");
+            git_url = args[i];
+        } else if (std.mem.eql(u8, a, "--rev") or std.mem.eql(u8, a, "--tag") or std.mem.eql(u8, a, "--branch")) {
+            i += 1;
+            if (i >= args.len) return argError(ui, "--rev requires a value");
+            rev = args[i];
+        } else if (std.mem.eql(u8, a, "--url")) {
+            i += 1;
+            if (i >= args.len) return argError(ui, "--url requires a URL");
+            url = args[i];
+        } else if (std.mem.eql(u8, a, "--sha256")) {
+            i += 1;
+            if (i >= args.len) return argError(ui, "--sha256 requires a hash");
+            sha256 = args[i];
         } else if (std.mem.startsWith(u8, a, "-")) {
             try ui.errorMsg("unknown option '{s}'", .{a});
             return error.Reported;
         } else {
-            try ui.errorMsg("unexpected argument '{s}'", .{a});
-            return error.Reported;
-        }
-        if (raw_jobs) |raw| {
-            const n = std.fmt.parseInt(usize, raw, 10) catch {
-                try ui.errorMsg("invalid job count '{s}'", .{raw});
-                return error.Reported;
-            };
-            if (n == 0) {
-                try ui.errorMsg("job count must be at least 1", .{});
-                return error.Reported;
-            }
-            ctx.jobs = @min(n, resolver.max_jobs);
+            try names.append(arena, a);
         }
     }
+
+    const has_source_flags = git_url != null or rev != null or url != null or sha256 != null;
+
+    if (update) {
+        if (has_source_flags) return argError(ui, "--git/--rev/--url/--sha256 are not valid for update");
+        if (no_save) return argError(ui, "--no-save is not valid for update");
+        try ui.brand();
+        try ui.raw("\n", .{});
+        try resolver.install(&ctx, .{ .update = names.items.len == 0, .update_names = names.items });
+        return;
+    }
+
+    if (names.items.len == 0) {
+        if (has_source_flags) return argError(ui, "missing package name");
+        try ui.brand();
+        try ui.raw("\n", .{});
+        try resolver.install(&ctx, .{});
+        return;
+    }
+
+    if ((git_url != null or url != null) and names.items.len != 1) {
+        return argError(ui, "exactly one package name is required with --git/--url");
+    }
+
+    const extra = try arena.alloc(manifest_mod.Dependency, names.items.len);
+    for (names.items, 0..) |name, idx| {
+        extra[idx] = try makeDependency(ui, name, git_url, rev, url, sha256);
+    }
+
     try ui.brand();
     try ui.raw("\n", .{});
-    try resolver.install(&ctx, update);
+    try resolver.install(&ctx, .{ .extra_deps = extra });
+
+    if (no_save) return;
+
+    var m = try resolver.loadManifest(&ctx);
+    for (extra) |dep| {
+        const replaced = try mergeDependency(arena, &m, dep);
+        if (replaced) {
+            try ui.success("updated {s} in bones.toml", .{dep.name});
+        } else {
+            try ui.success("added {s} to bones.toml", .{dep.name});
+        }
+    }
+    const rendered = try manifest_mod.render(arena, m);
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = ctx.manifest_path, .data = rendered });
 }
 
 fn cmdList(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !void {

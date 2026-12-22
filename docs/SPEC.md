@@ -87,8 +87,10 @@ deps = ["zig@^0.17.0"]
 
 `install` reuses matching entries from `bones.lock` without contacting the
 registry and re-installs from the store when the store entry already exists.
-`update` ignores the lock and resolves fresh versions, refreshing the registry
-index over HTTP. `search` and `info` also refresh the index; if the fetch fails
+`install <pkg>...` also records the packages in `bones.toml` (unless
+`--no-save`) and installs them in the same run. `update` ignores the lock and
+resolves fresh versions, refreshing the registry index over HTTP; `update
+<pkg>...` only discards the locked entries for the named packages. `search` and `info` also refresh the index; if the fetch fails
 and a cached copy exists under `~/.cache/bones-pkg/index.toml`, the cache is
 used with a warning.
 
@@ -164,8 +166,9 @@ add <pkg>[@ver]                   add/replace a registry dependency
 add <pkg> --git <url> [--rev r]   add/replace a git dependency
 add <pkg> --url <u> --sha256 <h>  add/replace a url dependency
 remove <pkg>                      remove a dependency
-install                           resolve, fetch, lock and link
-update                            ignore bones.lock and resolve fresh
+install [pkg...] [-j N]           resolve, fetch, lock and link (+ save pkgs)
+install --no-save <pkg>            install without editing bones.toml
+update [pkg...]                   re-resolve everything or named packages
 list                              show the locked dependency table
 verify                            check store presence, git tree hashes and links
 search [query]                    search the registry index

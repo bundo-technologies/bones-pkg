@@ -173,21 +173,62 @@ fn applyJobResult(arena: Allocator, pkg_list: []lock_mod.LockedPackage, job: *co
     if (job.version_from_commit) pkg.version = pkg.rev.?;
 }
 
-pub fn install(ctx: *Context, update: bool) !void {
+pub const InstallOptions = struct {
+    /// Re-resolve everything, ignoring the existing lockfile.
+    update: bool = false,
+    /// Dependencies merged in for this run only (not written to bones.toml).
+    extra_deps: []const manifest_mod.Dependency = &.{},
+    /// Package names to re-resolve even in a normal install (partial update).
+    update_names: []const []const u8 = &.{},
+};
+
+fn shouldRefresh(opts: InstallOptions, name: []const u8) bool {
+    if (opts.update) return true;
+    for (opts.update_names) |n| {
+        if (std.mem.eql(u8, n, name)) return true;
+    }
+    return false;
+}
+
+pub fn install(ctx: *Context, opts: InstallOptions) !void {
     const ui = ctx.ui;
     const arena = ctx.arena;
     const io = ctx.io;
 
     const m = try loadManifest(ctx);
-    try ui.step("resolving {d} dependencies of {s}", .{ m.deps.len, m.name });
 
-    const old_lock: ?lock_mod.Lockfile = if (!update) loadLock(ctx) else null;
+    const old_lock: ?lock_mod.Lockfile = if (!opts.update) loadLock(ctx) else null;
+
+    for (opts.update_names) |name| {
+        var known = false;
+        for (m.deps) |dep| {
+            if (std.mem.eql(u8, dep.name, name)) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            try ui.errorMsg("'{s}' is not a dependency in bones.toml", .{name});
+            return error.Reported;
+        }
+    }
 
     const Store = store_mod.Store;
 
     const Pending = struct { name: []const u8, spec: manifest_mod.Spec };
     var queue: std.ArrayList(Pending) = .empty;
-    for (m.deps) |dep| try queue.append(arena, .{ .name = dep.name, .spec = dep.spec });
+    for (m.deps) |dep| {
+        var overridden = false;
+        for (opts.extra_deps) |extra| {
+            if (std.mem.eql(u8, extra.name, dep.name)) {
+                overridden = true;
+                break;
+            }
+        }
+        if (!overridden) try queue.append(arena, .{ .name = dep.name, .spec = dep.spec });
+    }
+    for (opts.extra_deps) |dep| try queue.append(arena, .{ .name = dep.name, .spec = dep.spec });
+    try ui.step("resolving {d} dependencies of {s}", .{ queue.items.len, m.name });
 
     var resolved: std.StringArrayHashMapUnmanaged(lock_mod.LockedPackage) = .empty;
     var registry_cache: ?registry_mod.Registry = null;
@@ -209,15 +250,17 @@ pub fn install(ctx: *Context, update: bool) !void {
         }
 
         if (old_lock) |lock| {
-            if (lock_mod.find(&lock, name)) |locked| {
-                if (lockedMatches(locked, spec)) {
-                    try resolved.put(arena, name, locked.*);
-                    for (locked.deps) |raw_dep| {
-                        const p = try parseDepString(arena, raw_dep);
-                        try queue.append(arena, .{ .name = p.name, .spec = .{ .registry = p.constraint } });
+            if (!shouldRefresh(opts, name)) {
+                if (lock_mod.find(&lock, name)) |locked| {
+                    if (lockedMatches(locked, spec)) {
+                        try resolved.put(arena, name, locked.*);
+                        for (locked.deps) |raw_dep| {
+                            const p = try parseDepString(arena, raw_dep);
+                            try queue.append(arena, .{ .name = p.name, .spec = .{ .registry = p.constraint } });
+                        }
+                        try ui.note("locked  {s} {s}", .{ name, locked.version });
+                        continue;
                     }
-                    try ui.note("locked  {s} {s}", .{ name, locked.version });
-                    continue;
                 }
             }
         }
@@ -225,7 +268,7 @@ pub fn install(ctx: *Context, update: bool) !void {
         switch (spec) {
             .registry => |constraint| {
                 if (!registry_loaded) {
-                    registry_dir = try registry_mod.ensure(io, ctx.gpa, arena, ctx.cache_dir, ctx.registry_url, update, ui);
+                    registry_dir = try registry_mod.ensure(io, ctx.gpa, arena, ctx.cache_dir, ctx.registry_url, opts.update or opts.update_names.len > 0, ui);
                     registry_cache = try registry_mod.load(arena, io, registry_dir.?, ctx.platform, ui);
                     registry_loaded = true;
                 }
@@ -343,7 +386,8 @@ pub fn install(ctx: *Context, update: bool) !void {
             });
         } else {
             const unresolved = pkg.sha256.len == 0;
-            if (!unresolved) {
+            const refresh = shouldRefresh(opts, pkg.name);
+            if (!unresolved and !refresh) {
                 const sha_lower = try asciiLower(arena, pkg.sha256);
                 const store_dir = try util.join(arena, &.{ ctx.data_dir, "store", sha_lower });
                 if (util.isDir(io, store_dir)) continue;
@@ -358,10 +402,11 @@ pub fn install(ctx: *Context, update: bool) !void {
                 .label = label,
                 .url = pkg.url,
                 .rev = pkg.rev,
-                .expected_tree = if (unresolved) null else pkg.sha256,
+                .expected_tree = if (unresolved or refresh) null else pkg.sha256,
                 .pkg_index = idx,
-                .git_update = unresolved,
-                .version_from_commit = unresolved and pkg.version.len == 0,
+                .git_update = unresolved or refresh,
+                .version_from_commit = (unresolved and pkg.version.len == 0) or
+                    (pkg.rev != null and std.mem.eql(u8, pkg.version, pkg.rev.?)),
             });
         }
     }

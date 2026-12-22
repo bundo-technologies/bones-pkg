@@ -79,6 +79,14 @@ grep -q '\[packages.echoer\]' bones.lock
 grep -q '\[packages.gitpkg\]' bones.lock
 "$BIN" remove echoer >/dev/null
 ! grep -q 'echoer' bones.toml
+# install <pkg> saves to the manifest, --no-save does not.
+"$BIN" install echoer@^1.0.0 >/dev/null
+grep -q '^echoer = "\^1.0.0"' bones.toml
+"$BIN" install --no-save gitpkg@^1.0.0 >/dev/null
+! grep -q 'gitpkg' bones.toml
+# update <pkg> refreshes only that package.
+"$BIN" update echoer >/dev/null
+grep -q '\[packages.echoer\]' bones.lock
 # Local directory as registry source (offline/dev).
 BONES_REGISTRY_URL="$REG" "$BIN" search echo | grep -q echoer
 echo "integration test OK"
