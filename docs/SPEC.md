@@ -148,7 +148,7 @@ version per lockfile.
   requested ref, stripped of `.git`, hashed and moved into the store.
 - Package downloads and git clones are planned after resolution and executed
   in parallel by up to `N` workers (`-j N`, `--jobs N`, or `BONES_JOBS`; default
-  4, maximum 16). `-j 1` runs the jobs sequentially in the main thread. Errors
+  5, maximum 16). `-j 1` runs the jobs sequentially in the main thread. Errors
   from any worker are reported and abort the install before writing the lock.
 - Nothing is allocated outside the project except `bones.lock`, `.bones/`,
   the store under `BONES_DATA_HOME` / `XDG_DATA_HOME` / `~/.local/share/bones-pkg`,

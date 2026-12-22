@@ -22,7 +22,7 @@ pub const Context = struct {
     bones_dir: []const u8,
     ui: *const cli.Ui,
     platform: []const u8,
-    jobs: usize = 4,
+    jobs: usize = 5,
     environ_path: ?[]const u8 = null,
 };
 

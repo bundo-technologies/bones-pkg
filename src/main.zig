@@ -110,7 +110,7 @@ fn makeCtx(init: std.process.Init, arena: Allocator, ui: *const cli.Ui) !Ctx {
     };
     const reg_url = try util.registryUrl(arena, init.environ_map);
     const platform = try util.platformString(arena);
-    var jobs: usize = 4;
+    var jobs: usize = 5;
     if (init.environ_map.get("BONES_JOBS")) |raw| {
         const n = std.fmt.parseInt(usize, raw, 10) catch 0;
         if (n > 0) jobs = @min(n, resolver.max_jobs);
@@ -320,7 +320,7 @@ fn cmdInstall(init: std.process.Init, arena: Allocator, ui: *const cli.Ui, updat
         const a = args[i];
         if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
             try ui.raw("Usage: bones-pkg {s} [-j N]\n\n", .{if (update) "update" else "install"});
-            try ui.raw("  -j, --jobs <n>  run up to n downloads/clones in parallel (default 4)\n", .{});
+            try ui.raw("  -j, --jobs <n>  run up to n downloads/clones in parallel (default 5)\n", .{});
             return;
         }
         var raw_jobs: ?[]const u8 = null;
